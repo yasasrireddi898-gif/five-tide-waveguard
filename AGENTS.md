@@ -28,3 +28,9 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project rules
+
+- Signal generation and measurements live in `src/lib/dsp.ts` as pure functions with no DOM or module-scope randomness; UI never computes or hardcodes a measurement. Why: displayed values must always come from the simulated samples, and the module is unit-tested in `src/test/dsp.test.ts`.
+- The current simulation is shared across pages through `SimulationProvider` (`src/components/simulation-context.tsx`), mounted in `__root.tsx`. Why: every section must describe the same run.
+- Everything runs in the browser: no backend, database, sign-in or external API. Why: stated project requirement.
