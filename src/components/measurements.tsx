@@ -32,7 +32,7 @@ export function Measurements() {
         unit="Hz"
         icon={AudioWaveform}
         testId="metric-frequency"
-        hint="From the timing of rising zero crossings"
+        hint="From the timing of the zero crossings"
       />
       <MetricCard
         label="Estimated THD"

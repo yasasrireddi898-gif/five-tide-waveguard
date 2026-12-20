@@ -5,6 +5,7 @@ import { PageHeader, Panel } from "@/components/panel";
 import { SimulationControls } from "@/components/simulation-controls";
 import { useSimulation } from "@/components/simulation-context";
 import { WaveformChart } from "@/components/waveform-chart";
+import { explainRun } from "@/lib/analysis";
 import { CONDITIONS, getCondition } from "@/lib/conditions";
 
 const TITLE = "Waveform Simulator — WaveGuard";
@@ -26,9 +27,10 @@ export const Route = createFileRoute("/simulator")({
 });
 
 function Simulator() {
-  const { params, waveform, reference, setCondition } = useSimulation();
+  const { params, metrics, waveform, reference, setCondition } = useSimulation();
   const condition = getCondition(params.condition);
   const showReference = params.condition !== "normal";
+  const notes = explainRun(params.condition, metrics, reference.metrics, waveform.event);
 
   return (
     <div>
@@ -103,6 +105,15 @@ function Simulator() {
                 </li>
               ))}
             </ul>
+            <h3 className="mt-6 text-sm font-semibold">In this run</h3>
+            <dl className="mt-3 space-y-3 text-sm" data-testid="run-notes">
+              {notes.map((n) => (
+                <div key={n.title}>
+                  <dt className="font-medium">{n.title}</dt>
+                  <dd className="mt-1 leading-relaxed text-muted-foreground">{n.body}</dd>
+                </div>
+              ))}
+            </dl>
           </Panel>
         </div>
       </div>

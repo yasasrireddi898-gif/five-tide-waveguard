@@ -1,5 +1,5 @@
 import { getCondition } from "./conditions";
-import { fmt, signed, type Metrics, type SimParams } from "./dsp";
+import { fmt, signed, type ConditionId, type Metrics, type SimParams, type Waveform } from "./dsp";
 
 export type Level = "ok" | "watch" | "alert";
 
@@ -102,6 +102,77 @@ export function buildAnalysis(
       body: info.effects.join(" "),
       level: params.condition === "normal" ? "ok" : "watch",
     },
+  ];
+}
+
+export interface RunNote {
+  title: string;
+  body: string;
+}
+
+/**
+ * What the selected disturbance did to RMS, peak and THD in this run, compared with the normal
+ * reference generated from the same settings. Every figure comes from the two sets of samples.
+ */
+export function explainRun(
+  condition: ConditionId,
+  metrics: Metrics,
+  reference: Metrics,
+  event: Waveform["event"],
+): RunNote[] {
+  const rmsPct = ((metrics.rms - reference.rms) / reference.rms) * 100;
+  const peakPct = ((metrics.peak - reference.peak) / reference.peak) * 100;
+  const against = (pct: number, ref: number) =>
+    Math.abs(pct) < 0.05
+      ? `the same as the ${fmt(ref)} V reference`
+      : `${signed(pct)}% against the ${fmt(ref)} V reference`;
+  const cycles = `${metrics.wholeCycles} whole ${metrics.wholeCycles === 1 ? "cycle" : "cycles"}`;
+  const window = event ? ` between ${fmt(event.startMs, 0)} and ${fmt(event.endMs, 0)} ms` : "";
+
+  let rms = `Over ${cycles} the RMS voltage is ${fmt(metrics.rms)} V, ${against(rmsPct, reference.rms)}.`;
+  let peak = `The largest sample is ${fmt(metrics.peak)} V, ${against(peakPct, reference.peak)}.`;
+
+  if (condition === "normal") {
+    rms = `Over ${cycles} the RMS voltage is ${fmt(metrics.rms)} V. This is the reference every disturbance is compared with.`;
+    peak += ` Peak divided by RMS (the crest factor) is ${fmt(metrics.crestFactor, 3)}; a pure sine gives 1.414.`;
+  } else if (condition === "sag") {
+    rms += ` The dip${window} takes the per-cycle RMS down to ${fmt(metrics.minCycleRms)} V (${fmt((metrics.minCycleRms / reference.rms) * 100, 0)}% of the reference), which lowers the overall figure.`;
+    peak +=
+      " The cycles outside the sag still reach full height, so the peak alone does not reveal a sag.";
+  } else if (condition === "swell") {
+    rms += ` The rise${window} takes the per-cycle RMS up to ${fmt(metrics.maxCycleRms)} V (${fmt((metrics.maxCycleRms / reference.rms) * 100, 0)}% of the reference), which raises the overall figure.`;
+    peak += " The taller cycles inside the swell set the new peak.";
+  } else if (condition === "harmonics") {
+    rms += " The harmonics carry extra energy on top of the fundamental, so the RMS goes up a little.";
+    peak +=
+      " The harmonics reshape the crest of each half cycle, which moves the peak even though the fundamental is unchanged.";
+  } else {
+    rms += " Random ripple adds very little energy, so the RMS barely moves.";
+    peak +=
+      " A random spike that lands near a crest sets the peak, so it changes each time the simulation is run.";
+  }
+
+  const significant = metrics.harmonics.filter((h) => h.order > 1 && h.percent >= 1);
+  let thd: string;
+  if (metrics.thd === null) {
+    thd = "THD could not be estimated because the record is shorter than one full cycle.";
+  } else if (significant.length > 0) {
+    const list = significant
+      .map((h) => `${ordinal(h.order)} harmonic at ${fmt(h.percent)}%`)
+      .join(", ");
+    thd = `The DFT finds the ${list} of the fundamental. Together they give an estimated THD of ${fmt(metrics.thd, 2)}%, against ${fmt(reference.thd, 2)}% for the reference.`;
+  } else if (condition === "noise") {
+    thd = `Estimated THD is ${fmt(metrics.thd, 2)}%. Noise is random rather than harmonic, so this is only the small share of noise that lands on the harmonic frequencies; all content other than the fundamental adds up to ${fmt(metrics.residualPct)}% of it.`;
+  } else if (condition === "normal") {
+    thd = `Estimated THD is ${fmt(metrics.thd, 2)}%: the DFT finds no harmonic reaching 1% of the fundamental, as expected for a clean sine.`;
+  } else {
+    thd = `Estimated THD is ${fmt(metrics.thd, 2)}%: every cycle is still a pure sine, so changing its height adds no harmonics.`;
+  }
+
+  return [
+    { title: "RMS voltage", body: rms },
+    { title: "Peak voltage", body: peak },
+    { title: "Harmonic distortion", body: thd },
   ];
 }
 

@@ -4,7 +4,8 @@ import { useMemo } from "react";
 import { PageHeader, Panel } from "@/components/panel";
 import { useSimulation } from "@/components/simulation-context";
 import { WaveformChart } from "@/components/waveform-chart";
-import { CONDITIONS, getCondition, isConditionId } from "@/lib/conditions";
+import { explainRun } from "@/lib/analysis";
+import { CONDITIONS, getCondition } from "@/lib/conditions";
 import { fmt, signed, simulate, type ConditionId } from "@/lib/dsp";
 
 const TITLE = "Waveform Comparison — WaveGuard";
@@ -12,10 +13,6 @@ const DESCRIPTION =
   "Overlay a sag, swell, harmonic or noisy waveform on the normal reference and compare RMS voltage, peak voltage and THD side by side.";
 
 export const Route = createFileRoute("/comparison")({
-  validateSearch: (search: Record<string, unknown>): { with?: string } => {
-    const value = search["with"];
-    return typeof value === "string" ? { with: value } : {};
-  },
   head: () => ({
     meta: [
       { title: TITLE },
@@ -32,15 +29,19 @@ export const Route = createFileRoute("/comparison")({
 const OPTIONS = CONDITIONS.filter((c) => c.id !== "normal");
 
 function Comparison() {
-  const { params, reference } = useSimulation();
-  const search = Route.useSearch();
-  const navigate = Route.useNavigate();
+  const { params, reference, setCondition } = useSimulation();
 
-  const fallback: ConditionId = params.condition === "normal" ? "sag" : params.condition;
-  const selected: ConditionId =
-    isConditionId(search.with) && search.with !== "normal" ? search.with : fallback;
+  // The comparison follows the disturbance chosen anywhere in the app. With the normal waveform
+  // selected there is nothing to compare, so a sag is shown until a disturbance is picked.
+  const followsSimulator = params.condition !== "normal";
+  const selected: ConditionId = followsSimulator ? params.condition : "sag";
   const info = getCondition(selected);
   const disturbed = useMemo(() => simulate({ ...params, condition: selected }), [params, selected]);
+
+  const notes = useMemo(
+    () => explainRun(selected, disturbed.metrics, reference.metrics, disturbed.waveform.event),
+    [selected, disturbed, reference.metrics],
+  );
 
   const a = reference.metrics;
   const b = disturbed.metrics;
@@ -69,7 +70,7 @@ function Comparison() {
             type="button"
             role="radio"
             aria-checked={c.id === selected}
-            onClick={() => navigate({ to: ".", search: { with: c.id }, replace: true })}
+            onClick={() => setCondition(c.id)}
             className="rounded-2xl border bg-card p-4 text-left shadow-panel transition-colors hover:border-primary/50 aria-checked:border-primary aria-checked:bg-accent"
           >
             <span className="text-xs text-muted-foreground">Normal waveform versus</span>
@@ -77,6 +78,13 @@ function Comparison() {
           </button>
         ))}
       </div>
+
+      {followsSimulator ? null : (
+        <p role="status" className="mb-6 text-sm text-muted-foreground">
+          The simulator is set to the normal waveform, so a voltage sag is shown here. Pick any
+          disturbance above to compare it and use it in the other sections too.
+        </p>
+      )}
 
       <div className="space-y-6">
         <Panel title={`Normal waveform vs ${info.label.toLowerCase()}`} description={info.model}>
@@ -166,6 +174,20 @@ function Comparison() {
               .
             </p>
           ) : null}
+        </Panel>
+
+        <Panel
+          title={`What the differences mean: ${info.label.toLowerCase()}`}
+          description={info.explanation}
+        >
+          <dl className="space-y-4 text-sm" data-testid="comparison-notes">
+            {notes.map((n) => (
+              <div key={n.title}>
+                <dt className="font-medium">{n.title}</dt>
+                <dd className="mt-1 leading-relaxed text-muted-foreground">{n.body}</dd>
+              </div>
+            ))}
+          </dl>
         </Panel>
       </div>
     </div>

@@ -126,7 +126,7 @@ function About() {
             </li>
             <li>
               <span className="font-medium text-foreground">Frequency</span> is found from the
-              timing of the waveform's rising zero crossings.
+              timing of the waveform's zero crossings.
             </li>
             <li>
               <span className="font-medium text-foreground">THD</span> uses a discrete Fourier

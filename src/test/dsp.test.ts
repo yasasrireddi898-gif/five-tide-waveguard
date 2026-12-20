@@ -65,4 +65,65 @@ describe("waveform simulation and measurements", () => {
     const direct = Math.sqrt(w.volts.reduce((s, v) => s + v * v, 0) / w.volts.length);
     expect(analyzeWaveform(w.volts, w.sampleRate).rms).toBeCloseTo(direct, 6);
   });
+
+  const ALL: ConditionId[] = ["normal", "sag", "swell", "harmonics", "noise"];
+
+  it("every condition produces its own set of samples", () => {
+    const sets = ALL.map((c) => run(c).waveform.volts);
+    for (let i = 0; i < sets.length; i++) {
+      for (let j = i + 1; j < sets.length; j++) expect(sets[i]).not.toEqual(sets[j]);
+    }
+  });
+
+  it("RMS and peak match an independent calculation on the samples, for every condition", () => {
+    for (const condition of ALL) {
+      const { metrics, waveform } = run(condition);
+      const used = waveform.volts.slice(0, metrics.wholeCycles * 64);
+      const rms = Math.sqrt(used.reduce((sum, v) => sum + v * v, 0) / used.length);
+      const peak = waveform.volts.reduce((max, v) => Math.max(max, Math.abs(v)), 0);
+      expect(metrics.rms).toBeCloseTo(rms, 6);
+      expect(metrics.peak).toBeCloseTo(peak, 9);
+    }
+  });
+
+  it("sag lowers the RMS voltage and swell raises it", () => {
+    const normal = run("normal").metrics.rms;
+    expect(run("sag").metrics.rms).toBeLessThan(normal - 10);
+    expect(run("swell").metrics.rms).toBeGreaterThan(normal + 10);
+  });
+
+  it("THD grows with the size of the harmonics and equals √(ΣVh²)/V1", () => {
+    const sampleRate = 50 * 64;
+    const wave = (third: number, seventh: number) =>
+      Array.from({ length: 640 }, (_, i) => {
+        const t = (2 * Math.PI * i) / 64;
+        return 100 * (Math.sin(t) + third * Math.sin(3 * t + 0.4) + seventh * Math.cos(7 * t));
+      });
+    const thd = (third: number, seventh: number) =>
+      analyzeWaveform(wave(third, seventh), sampleRate).thd ?? NaN;
+    expect(thd(0, 0)).toBeLessThan(1e-6);
+    expect(thd(0.05, 0)).toBeCloseTo(5, 6);
+    expect(thd(0.1, 0)).toBeCloseTo(10, 6);
+    expect(thd(0.3, 0.4)).toBeCloseTo(50, 6);
+  });
+
+  it("a clean sine stays at 0% THD and nominal RMS when the record ends mid-cycle", () => {
+    for (const frequency of [45, 47.3, 50, 55.5, 60, 65]) {
+      for (let durationMs = 60; durationMs <= 400; durationMs += 7) {
+        const { metrics } = run("normal", { frequency, durationMs });
+        expect(metrics.thd).toBeLessThan(1e-6);
+        expect(metrics.rms).toBeCloseTo(230, 6);
+        expect(run("harmonics", { frequency, durationMs }).metrics.thd).toBeCloseTo(22.3607, 3);
+      }
+    }
+  });
+
+  it("frequency stays within 0.25 Hz under noise, for any seed", () => {
+    for (let seed = 1; seed <= 20; seed++) {
+      for (const durationMs of [60, 100, 400]) {
+        const { metrics } = run("noise", { seed, durationMs });
+        expect(Math.abs((metrics.frequency ?? 0) - 50)).toBeLessThan(0.25);
+      }
+    }
+  });
 });

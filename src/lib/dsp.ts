@@ -125,29 +125,43 @@ function rmsOf(v: number[], from: number, to: number) {
   return to > from ? Math.sqrt(sum / (to - from)) : 0;
 }
 
-/** Fundamental frequency from rising zero crossings (with hysteresis so noise is not double counted). */
+/**
+ * Fundamental frequency from the timing of the zero crossings. Rising and falling crossings are
+ * both used (with hysteresis so noise is not double counted) and a least-squares line is fitted
+ * through their times, which is steadier under noise than timing only the first and last one.
+ */
 export function estimateFrequency(v: number[], sampleRate: number): number | null {
   let peak = 0;
   for (const x of v) peak = Math.max(peak, Math.abs(x));
   if (peak === 0) return null;
   const threshold = 0.1 * peak;
   const crossings: number[] = [];
-  let armed = false;
+  // -1: last seen clearly negative, 1: clearly positive, 0: not yet known.
+  let side = 0;
   for (let i = 1; i < v.length; i++) {
     const a = v[i - 1] ?? 0;
     const b = v[i] ?? 0;
-    if (a < -threshold) armed = true;
-    if (armed && a < 0 && b >= 0) {
-      crossings.push((i - 1 + -a / (b - a)) / sampleRate);
-      armed = false;
+    if (a < -threshold) side = -1;
+    else if (a > threshold) side = 1;
+    if ((side === -1 && a < 0 && b >= 0) || (side === 1 && a > 0 && b <= 0)) {
+      crossings.push((i - 1 + a / (a - b)) / sampleRate);
+      side = 0;
     }
   }
-  const first = crossings[0];
-  const last = crossings[crossings.length - 1];
-  if (crossings.length < 2 || first === undefined || last === undefined || last <= first) {
-    return null;
-  }
-  return (crossings.length - 1) / (last - first);
+  const count = crossings.length;
+  if (count < 3) return null;
+  // Slope of crossing time against crossing number = half a period.
+  const meanIndex = (count - 1) / 2;
+  let meanTime = 0;
+  for (const t of crossings) meanTime += t / count;
+  let num = 0;
+  let den = 0;
+  crossings.forEach((t, k) => {
+    num += (k - meanIndex) * (t - meanTime);
+    den += (k - meanIndex) * (k - meanIndex);
+  });
+  const halfPeriod = num / den;
+  return halfPeriod > 0 ? 1 / (2 * halfPeriod) : null;
 }
 
 /** Amplitude of one DFT bin over the first `length` samples. */
@@ -175,7 +189,8 @@ export function analyzeWaveform(volts: number[], sampleRate: number): Metrics {
   let samplesPerCycle = 0;
   if (frequency) {
     samplesPerCycle = sampleRate / frequency;
-    wholeCycles = Math.floor(n / samplesPerCycle + 0.02);
+    // Only complete cycles count: a part cycle would bias the RMS and leak into the harmonics.
+    wholeCycles = Math.floor((n + 0.5) / samplesPerCycle);
     if (wholeCycles >= 1) window = Math.min(n, Math.round(wholeCycles * samplesPerCycle));
   }
 
